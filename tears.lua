@@ -1,6 +1,18 @@
+-- run as auto-execute right after a server hop, the game may not be loaded yet: wait for it, the local player and
+-- the game's remotes first (LocalPlayer was still nil here: "attempt to index nil with 'CharacterAdded'")
+if not game:IsLoaded() then game.Loaded:Wait() end
 local ReplicatedStorage, RunService, Players =
     game:GetService("ReplicatedStorage"), game:GetService("RunService"), game:GetService("Players")
+while not Players.LocalPlayer do task.wait(0.1) end
 local LocalPlayer = Players.LocalPlayer
+do
+    local t0 = os.clock()
+    while os.clock() - t0 < 30 do
+        local ok, net = pcall(function() return ReplicatedStorage.Packages._Index["sleitnick_net@0.2.0"].net end)
+        if ok and net and #net:GetChildren() > 0 then break end
+        task.wait(0.25)
+    end
+end
 local UIS = game:GetService("UserInputService")
 _G._treasureHuntBusy = false
 local _moduleCache = {}
