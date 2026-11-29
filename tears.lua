@@ -1,5 +1,4 @@
--- run as auto-execute right after a server hop, the game may not be loaded yet: wait for it, the local player and
--- the game's remotes first (LocalPlayer was still nil here: "attempt to index nil with 'CharacterAdded'")
+
 if not game:IsLoaded() then game.Loaded:Wait() end
 local ReplicatedStorage, RunService, Players =
     game:GetService("ReplicatedStorage"), game:GetService("RunService"), game:GetService("Players")
@@ -3226,6 +3225,15 @@ do
         { name = "Ancient Jungle (south)", pos = Vector3.new(1692.61, 10.21, -815.85) },
         { name = "Ancient Jungle (west)",  pos = Vector3.new(1013.36, 30.21, -162.25) },
         { name = "Crater Island (south)",  pos = Vector3.new(881.37, 34.10, 4944.62) },
+        { name = "Lava Basin (west)",      pos = Vector3.new(842.15, 88.45, -10245.42) },
+        { name = "Lava Basin (east)",      pos = Vector3.new(1047.08, 88.63, -10229.82) },
+        { name = "Fisherman Island",       pos = Vector3.new(15.34, 25.39, 2925.64) },
+        { name = "Kohana (west)",          pos = Vector3.new(-1044.26, 56.08, 236.29) },
+        { name = "Crater Island (east 2)", pos = Vector3.new(1088.37, 32.80, 4955.03) },
+        { name = "Tropical Grove (north)", pos = Vector3.new(-2064.62, 56.08, 3792.77) },
+        { name = "Ancient Jungle (center)", pos = Vector3.new(1157.76, 10.21, -402.90) },
+        { name = "Kohana (east)",          pos = Vector3.new(-402.33, 67.80, 311.81) },
+        { name = "Tropical Grove (west)",  pos = Vector3.new(-2195.04, 56.08, 3641.75) },
     }
     local SPOT_DWELL = 1
     local _at = { enabled = false, run = 0, busy = false, pending = false, opened = 0 }
@@ -3418,6 +3426,9 @@ do
     local TeleportService = game:GetService("TeleportService")
     local HttpService = game:GetService("HttpService")
     local _hop = { enabled = false, run = 0 }
+    local HopSection = AnomalyTab:AddSection("Auto Server Hop (Anomaly Tears)", false)
+    local hopStatusPara = HopSection:AddParagraph({ Title = "Status", Content = "Idle" })
+    local function setHopStatus(text) pcall(function() hopStatusPara:SetContent(text) end) end
     local function loadVisited()
         local visited, now = {}, os.time()
         local ok, raw = pcall(function() return isfile and isfile(VISITED_FILE) and readfile(VISITED_FILE) end)
@@ -3510,29 +3521,29 @@ if not ok then warn("[Anomaly Hop] " .. tostring(err)) end
             task.wait(1)
         end
         while _hop.enabled and _hop.run == run do
-            setStatus("Auto Server Hop: looking for another server...")
+            setHopStatus("Looking for another server...")
             local ok, info = hopOnce()
             if ok then
-                setStatus("Auto Server Hop: teleporting (" .. tostring(info) .. "), the tears script runs there by itself...")
+                setHopStatus("Teleporting (" .. tostring(info) .. "), the tears script runs there by itself...")
                 task.wait(20) -- still here after that: the teleport didn't go through, try another server
             else
-                setStatus("Auto Server Hop: " .. tostring(info) .. ". Trying again in 15 s...")
+                setHopStatus(tostring(info) .. ". Trying again in 15 s...")
                 task.wait(15)
             end
         end
     end
     TeleportService.TeleportInitFailed:Connect(function(player, result, msg)
         if player == LocalPlayer and _hop.enabled then
-            setStatus(("Auto Server Hop: teleport failed (%s), trying another server..."):format(tostring(msg or result)))
+            setHopStatus(("Teleport failed (%s), trying another server..."):format(tostring(msg or result)))
         end
     end)
-    local hopToggle = Section:AddToggle({
+    local hopToggle = HopSection:AddToggle({
         Title = "Auto Server Hop (Anomaly Tears)", Default = true, NoSave = true,
         Callback = function(on)
             _hop.enabled = on
             _hop.run += 1
-            if not on then return end
-            notify("Server hop after this server's tears. Queued on teleport: " .. HOP_SCRIPT_URL, 5)
+            if not on then setHopStatus("Idle"); return end
+            setHopStatus("Waiting for this server's tears to be done...")
             task.spawn(hopLoop, _hop.run)
         end,
     })
