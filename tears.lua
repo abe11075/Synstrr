@@ -1,4 +1,5 @@
-
+-- run as auto-execute right after a server hop, the game may not be loaded yet: wait for it, the local player and
+-- the game's remotes first (LocalPlayer was still nil here: "attempt to index nil with 'CharacterAdded'")
 if not game:IsLoaded() then game.Loaded:Wait() end
 local ReplicatedStorage, RunService, Players =
     game:GetService("ReplicatedStorage"), game:GetService("RunService"), game:GetService("Players")
@@ -605,213 +606,73 @@ do
         local s = tostring(value):match("%d+")
         return (s and s ~= "") and s or nil
     end
-    local TreasureWebhookSection = MainTab:AddSection("Treasure Hunt Webhook")
-    local _twState = { url = "", id = "", hide = "", enabled = false, conn = nil }
-    TreasureWebhookSection:AddParagraph({ Title = "Info", Content = "Sends a Discord notification when a Treasure Hunt (Sunken Wreckage) event starts in the server." })
-    TreasureWebhookSection:AddInput({ Title = "Webhook URL (Treasure Hunt)",     Default = "", Placeholder = "https://discord.com/api/webhooks/...", Callback = function(v) _twState.url  = cleanStr(v) end })
-    TreasureWebhookSection:AddInput({ Title = "Discord User ID (Treasure Hunt)", Default = "", Placeholder = "123456789012345678",                  Callback = function(v) _twState.id   = cleanId(v)  end })
-    TreasureWebhookSection:AddInput({ Title = "Hide Identity (Treasure Hunt)",   Default = "", Placeholder = "Enter custom name...",                Callback = function(v) _twState.hide = cleanStr(v) end })
-    TreasureWebhookSection:AddToggle({
-        Title = "Enable Treasure Hunt Webhook", Default = false,
+    -- ---- Anomaly Tears reward webhook: the server tells every player what a tear gave (RE AnomalyTearOpened: Opener,
+    -- Name, Notification, Icon, Token); the ones with Opener = our UserId are ours. Sent with the reward's icon
+    local AnomalyWebhookSection = MainTab:AddSection("Anomaly Tears Reward Webhook")
+    local _awState = { url = "", id = "", hide = "", enabled = false, conn = nil }
+    AnomalyWebhookSection:AddParagraph({ Title = "Info", Content = "Sends a Discord notification with the reward (and its picture) every time you open an Anomaly Tear." })
+    AnomalyWebhookSection:AddInput({ Title = "Webhook URL (Anomaly Tears)",     Default = "", Placeholder = "https://discord.com/api/webhooks/...", Callback = function(v) _awState.url  = cleanStr(v) end })
+    AnomalyWebhookSection:AddInput({ Title = "Discord User ID (Anomaly Tears)", Default = "", Placeholder = "123456789012345678",                  Callback = function(v) _awState.id   = cleanId(v)  end })
+    AnomalyWebhookSection:AddInput({ Title = "Hide Identity (Anomaly Tears)",   Default = "", Placeholder = "Enter custom name...",                Callback = function(v) _awState.hide = cleanStr(v) end })
+    local ANOMALY_COLOR, TOKEN_COLOR = 12482815, 16766720 -- the game's tear purple (190,120,255) / gold for the jackpot
+    local function anomalyPayload(data, isTest)
+        local isToken  = data.Token == true
+        local name     = tostring(data.Name or "Unknown")
+        local imageUrl = "https://i.imgur.com/UMWNYK7.png"
+        local assetId  = extractAssetId(data.Icon)
+        if assetId then
+            local url = getDiscordImageUrl(assetId)
+            if url and url ~= "" then imageUrl = url end
+        end
+        return buildPayload({
+            userId      = _awState.id,
+            alertText   = isToken and "ANOMALY TOKEN pulled from a tear!" or "Anomaly Tear opened!",
+            headerTitle = isToken and "Anomaly Token" or "Anomaly Tears Reward",
+            bodyText    = ("**||%s||** opened an **Anomaly Tear**%s%s"):format(getDisplayName(_awState.hide),
+                isToken and " and pulled the ultra-rare **Anomaly Token**!" or "!", isTest and " *(Test)*" or ""),
+            color       = isToken and TOKEN_COLOR or ANOMALY_COLOR,
+            imageUrl    = imageUrl,
+            fields = {
+                { name = "\227\128\162Reward :",    value = name,                                                inline = false },
+                { name = "\227\128\162Message :",   value = tostring(data.Notification or ("You got " .. name)), inline = false },
+                { name = "\227\128\162Location :",  value = tostring(LocalPlayer:GetAttribute("LocationName") or "Unknown"), inline = false },
+                { name = "\227\128\162Server ID :", value = "||" .. game.JobId .. "||",                          inline = false },
+                { name = "\227\128\162Time :",      value = os.date("%m/%d/%Y at %I:%M %p"),                     inline = false },
+            },
+        })
+    end
+    AnomalyWebhookSection:AddToggle({
+        Title = "Enable Anomaly Tears Reward Webhook", Default = false,
         Callback = function(on)
-            _twState.enabled = on
-            if _twState.conn then pcall(function() _twState.conn:Disconnect() end); _twState.conn = nil end
+            _awState.enabled = on
+            if _awState.conn then pcall(function() _awState.conn:Disconnect() end); _awState.conn = nil end
             if not on then return end
-            if _twState.url == "" then Library:MakeNotify({ Title = "Webhook", Description = "Treasure Hunt URL is not set!", Delay = 3 }); return end
-            if not getHTTP()       then Library:MakeNotify({ Title = "Webhook", Description = "Executor does not support HTTP!", Delay = 3 }); return end
-            local function sendTreasureWebhook(sw)
-                if not _twState.enabled or _twState.url == "" then return end
-                local playerName = getDisplayName(_twState.hide)
-                local swPos = "Unknown"
-                pcall(function() local p = sw:GetPivot().Position; swPos = string.format("%.1f, %.1f, %.1f", p.X, p.Y, p.Z) end)
-                local chestCount = 0
-                pcall(function() for _, c in ipairs(sw:GetChildren()) do if c.Name == "Treasure" then chestCount += 1 end end end)
-                queueWebhook(_twState.url, buildPayload({
-                    userId      = _twState.id,
-                    alertText   = "Treasure Hunt event started!",
-                    headerTitle = "Treasure Hunt",
-                    bodyText    = string.format("**||%s||** A **Treasure Hunt** event has started in your server!", playerName),
-                    color       = 16744272,
-                    fields = {
-                        { name = "\227\128\162Event :",     value = "Sunken Wreckage",                   inline = false },
-                        { name = "\227\128\162Chests :",    value = tostring(chestCount) .. " chest(s)", inline = false },
-                        { name = "\227\128\162Location :",  value = swPos,                               inline = false },
-                        { name = "\227\128\162Server ID :", value = "||" .. game.JobId .. "||",          inline = false },
-                        { name = "\227\128\162Time :",      value = os.date("%m/%d/%Y at %I:%M %p"),     inline = false },
-                    },
-                }))
-            end
-            _twState.conn = workspace.ChildAdded:Connect(function(child)
-                if not _twState.enabled then return end
-                if child.Name == "Sunken Wreckage" then
-                    task.wait(1)
-                    task.spawn(function()
-                        sendTreasureWebhook(child)
-                        Library:MakeNotify({ Title = "Treasure Hunt Webhook", Description = "Notification sent to Discord!", Color = Color3.fromRGB(255,140,0), Delay = 3 })
-                    end)
-                end
-            end)
-            local existing = workspace:FindFirstChild("Sunken Wreckage")
-            if existing then
+            if _awState.url == "" then Library:MakeNotify({ Title = "Webhook", Description = "Anomaly Tears webhook URL is not set!", Delay = 3 }); return end
+            if not getHTTP() then Library:MakeNotify({ Title = "Webhook", Description = "Executor does not support HTTP!", Delay = 3 }); return end
+            local remote = NetEvents.RE_AnomalyTearOpened
+            if not remote then Library:MakeNotify({ Title = "Webhook", Description = "AnomalyTearOpened event not found!", Delay = 3 }); return end
+            _awState.conn = remote.OnClientEvent:Connect(function(_, data)
+                if not (_awState.enabled and _awState.url ~= "") then return end
+                if type(data) ~= "table" or data.Opener ~= LocalPlayer.UserId then return end -- another player's tear
                 task.spawn(function()
-                    sendTreasureWebhook(existing)
-                    Library:MakeNotify({ Title = "Treasure Hunt Webhook", Description = "Event already active — notification sent!", Color = Color3.fromRGB(255,140,0), Delay = 3 })
+                    local ok, payload = pcall(anomalyPayload, data, false)
+                    if ok then queueWebhook(_awState.url, payload) end
                 end)
-            end
+            end)
+            Library:MakeNotify({ Title = "Anomaly Tears Webhook", Description = "Listening for your tear rewards!", Delay = 2 })
         end,
     })
-    TreasureWebhookSection:AddButton({
-        Title = "Test Treasure Hunt Webhook",
+    AnomalyWebhookSection:AddButton({
+        Title = "Test Anomaly Tears Webhook",
         Callback = function()
-            if _twState.url == "" then Library:MakeNotify({ Title = "Webhook", Description = "Treasure Hunt URL is not set!", Delay = 3 }); return end
-            local playerName = getDisplayName(_twState.hide)
-            local ok = sendHTTP(_twState.url, buildPayload({
-                userId      = _twState.id,
-                alertText   = "Treasure Hunt event started!",
-                headerTitle = "Treasure Hunt",
-                bodyText    = string.format("**||%s||** A **Treasure Hunt** event has started in your server!", playerName),
-                color       = 16744272,
-                fields = {
-                    { name = "\227\128\162Event :",     value = "Sunken Wreckage",               inline = false },
-                    { name = "\227\128\162Chests :",    value = "5 chest(s)",                    inline = false },
-                    { name = "\227\128\162Location :",  value = "120.0, -45.0, 300.0",           inline = false },
-                    { name = "\227\128\162Server ID :", value = "||" .. game.JobId .. "||",      inline = false },
-                    { name = "\227\128\162Time :",      value = os.date("%m/%d/%Y at %I:%M %p"), inline = false },
-                },
-            }))
-            Library:MakeNotify({ Title = "Webhook", Description = ok and "Treasure Hunt test sent!" or "Failed! Check executor / URL.", Delay = ok and 3 or 4 })
-        end,
-    })
-    local _trState = { url = "", id = "", hide = "", enabled = false, conn = nil, claimConn = nil }
-    local TreasureRewardSection = MainTab:AddSection("Treasure Hunt Reward Webhook")
-    TreasureRewardSection:AddParagraph({ Title = "Info", Content = "Sends a Discord notification when you receive a reward from a Treasure Hunt chest." })
-    TreasureRewardSection:AddInput({ Title = "Webhook URL (Treasure Reward)",     Default = "", Placeholder = "https://discord.com/api/webhooks/...", Callback = function(v) _trState.url  = cleanStr(v) end })
-    TreasureRewardSection:AddInput({ Title = "Discord User ID (Treasure Reward)", Default = "", Placeholder = "123456789012345678",                  Callback = function(v) _trState.id   = cleanId(v)  end })
-    TreasureRewardSection:AddInput({ Title = "Hide Identity (Treasure Reward)",   Default = "", Placeholder = "Enter custom name...",                Callback = function(v) _trState.hide = cleanStr(v) end })
-    TreasureRewardSection:AddToggle({
-        Title = "Enable Treasure Reward Webhook", Default = false,
-        Callback = function(on)
-            _trState.enabled = on
-            if _trState.conn      then pcall(function() _trState.conn:Disconnect()      end); _trState.conn      = nil end
-            if _trState.claimConn then pcall(function() _trState.claimConn:Disconnect() end); _trState.claimConn = nil end
-            if not on then return end
-            if _trState.url == "" then Library:MakeNotify({ Title = "Webhook", Description = "Treasure Reward URL is not set!", Delay = 3 }); return end
-            if not getHTTP()       then Library:MakeNotify({ Title = "Webhook", Description = "Executor does not support HTTP!", Delay = 3 }); return end
-            local claimedRE = NetEvents.RE_TreasureChestClaimed
-            if not claimedRE then Library:MakeNotify({ Title = "Webhook", Description = "TreasureChestClaimed event not found!", Delay = 3 }); return end
-            local _pendingClaim = false
-            _trState.conn = claimedRE.OnClientEvent:Connect(function(itemData, tierKey)
-                if not _trState.enabled or not itemData then return end
-                _pendingClaim = { itemData = itemData, tierKey = tierKey, time = os.clock() }
-                task.delay(3, function() _pendingClaim = false end)
+            if _awState.url == "" then Library:MakeNotify({ Title = "Webhook", Description = "Anomaly Tears webhook URL is not set!", Delay = 3 }); return end
+            task.spawn(function()
+                local ok = sendHTTP(_awState.url, anomalyPayload({
+                    Name = "Hollow Crown Halo", Notification = "The Anomaly Tear gave you Hollow Crown Halo!",
+                    Icon = "rbxassetid://101228690117686",
+                }, true))
+                Library:MakeNotify({ Title = "Webhook", Description = ok and "Anomaly Tears test sent!" or "Failed! Check executor / URL.", Delay = ok and 3 or 4 })
             end)
-            local function sendRewardWebhook(itemName, itemType, tierName, tierColor, imageUrl)
-                local playerName = getDisplayName(_trState.hide)
-                queueWebhook(_trState.url, buildPayload({
-                    userId      = _trState.id,
-                    alertText   = "Treasure Hunt reward received!",
-                    headerTitle = "Treasure Hunt Reward",
-                    bodyText    = string.format("**||%s||** obtained a reward from **Treasure Hunt**!", playerName),
-                    color       = tierColor,
-                    imageUrl    = imageUrl,
-                    fields = {
-                        { name = "\227\128\162Item :",      value = itemName,                        inline = false },
-                        { name = "\227\128\162Type :",      value = itemType,                        inline = false },
-                        { name = "\227\128\162Tier :",      value = tierName,                        inline = false },
-                        { name = "\227\128\162Server ID :", value = "||" .. game.JobId .. "||",      inline = false },
-                        { name = "\227\128\162Time :",      value = os.date("%m/%d/%Y at %I:%M %p"), inline = false },
-                    },
-                }))
-            end
-            pcall(function()
-                local Replion = cachedRequire(ReplicatedStorage.Packages.Replion)
-                Replion.Client:AwaitReplion("Data", function(replion)
-                    local Currency = cachedRequire(ReplicatedStorage.Modules.CurrencyUtility.Currency)
-                    for currencyName, currencyData in pairs(Currency) do
-                        replion:OnChange(currencyData.Path, function(newVal, oldVal)
-                            if not _trState.enabled or not _pendingClaim then return end
-                            if newVal <= (oldVal or 0) then return end
-                            local claim = _pendingClaim; _pendingClaim = false
-                            task.spawn(function()
-                                pcall(function()
-                                    local itemName = currencyData.Singular or currencyData.Prefix or currencyName
-                                    local itemType = claim.itemData.Type or "Unknown"
-                                    local imageUrl = "https://i.imgur.com/UMWNYK7.png"
-                                    local assetId  = extractAssetId(currencyData.Icon)
-                                    if assetId then pcall(function() local f = getDiscordImageUrl(assetId); if f and f ~= "" then imageUrl = f end end) end
-                                    sendRewardWebhook(itemName, itemType, "Common", TIER_COLORS[1] or 3447003, imageUrl)
-                                end)
-                            end)
-                        end)
-                    end
-                    replion:OnChange({ "Inventory" }, function(newVal, oldVal)
-                        if not _trState.enabled or not _pendingClaim then return end
-                        local claim = _pendingClaim; _pendingClaim = false
-                        task.spawn(function()
-                            pcall(function()
-                                local itemData  = claim.itemData
-                                local tierKey   = claim.tierKey
-                                local itemType  = itemData.Type or "Unknown"
-                                local itemId    = itemData.Id   or 0
-                                local itemName  = tostring(itemId)
-                                local itemTier  = 1
-                                local imageUrl  = "https://i.imgur.com/UMWNYK7.png"
-                                local function tryFetchImage(assetId)
-                                    if not assetId or assetId == "" then return end
-                                    pcall(function()
-                                        local fetched = getDiscordImageUrl(assetId)
-                                        if fetched and fetched ~= "" then imageUrl = fetched end
-                                    end)
-                                end
-                                pcall(function()
-                                    local ItemUtility = cachedRequire(ReplicatedStorage.Shared.ItemUtility)
-                                    local result = ItemUtility.GetItemDataFromItemType(itemType, itemId)
-                                    if result and result.Data then
-                                        local d = result.Data
-                                        itemName = d.DisplayName or d.Name or itemName
-                                        itemTier = d.Tier or 1
-                                        tryFetchImage(extractAssetId(d.Icon) or extractAssetId(d.ImageId) or extractAssetId(d.Image) or extractAssetId(d.Thumbnail))
-                                    end
-                                end)
-                                if itemName == tostring(itemId) then
-                                    pcall(function()
-                                        local lanternFolder = ReplicatedStorage.Modules.ModelDownloader.Collection:FindFirstChild("Lanterns")
-                                        if lanternFolder then
-                                            for _, v in ipairs(lanternFolder:GetChildren()) do
-                                                if tostring(itemId):lower() == v.Name:lower() or v.Name:lower():find(tostring(itemId):lower(), 1, true) then
-                                                    itemName = v.Name
-                                                    itemTier = v:GetAttribute("Tier") or 5
-                                                    local decal = v:FindFirstChildOfClass("Decal") or v:FindFirstChildOfClass("ImageLabel")
-                                                    if decal then tryFetchImage(extractAssetId(decal.Texture or decal.Image)) end
-                                                    break
-                                                end
-                                            end
-                                        end
-                                    end)
-                                end
-                                local tierName  = TIER_NAMES[itemTier]  or "Unknown"
-                                local tierColor = TIER_COLORS[itemTier] or 3447003
-                                if tierKey then
-                                    pcall(function()
-                                        local Tiers = cachedRequire(ReplicatedStorage.Tiers)
-                                        local td = Tiers[tierKey]
-                                        if td then
-                                            tierName = tierKey
-                                            local kp = td.TierColor and td.TierColor.Keypoints
-                                            if kp and kp[1] then
-                                                local c = kp[1].Value
-                                                tierColor = math.floor(c.R*255)*65536 + math.floor(c.G*255)*256 + math.floor(c.B*255)
-                                            end
-                                        end
-                                    end)
-                                end
-                                sendRewardWebhook(itemName, itemType, tierName, tierColor, imageUrl)
-                            end)
-                        end)
-                    end)
-                end)
-            end)
-            Library:MakeNotify({ Title = "Treasure Reward Webhook", Description = "Listening for Treasure Hunt rewards!", Color = Color3.fromRGB(255,140,0), Delay = 2 })
         end,
     })
 end
@@ -3234,6 +3095,19 @@ do
         { name = "Ancient Jungle (center)", pos = Vector3.new(1157.76, 10.21, -402.90) },
         { name = "Kohana (east)",          pos = Vector3.new(-402.33, 67.80, 311.81) },
         { name = "Tropical Grove (west)",  pos = Vector3.new(-2195.04, 56.08, 3641.75) },
+        { name = "Lava Basin (south)",     pos = Vector3.new(1126.70, 71.80, -10338.82) },
+        { name = "Kohana (east 2)",        pos = Vector3.new(-496.73, 67.09, 406.21) },
+        { name = "Kohana (ridge)",         pos = Vector3.new(-685.53, 67.08, 368.45) },
+        { name = "Kohana (shore)",         pos = Vector3.new(-515.61, 7.33, 746.06) },
+        { name = "Kohana (west 2)",        pos = Vector3.new(-987.62, 63.08, 28.60) },
+        { name = "Fisherman Island (west)", pos = Vector3.new(-191.74, 8.35, 2927.44) },
+        { name = "Fisherman Island (hill)", pos = Vector3.new(114.86, 66.23, 3043.25) },
+        { name = "Stingray Shores (south)", pos = Vector3.new(-2130.33, 25.27, -1015.53) },
+        { name = "Stingray Shores (east)",  pos = Vector3.new(-1847.72, 5.02, -545.82) },
+        { name = "Stingray Shores (north)", pos = Vector3.new(-2155.05, 25.27, -664.92) },
+        { name = "Ancient Jungle (north)",  pos = Vector3.new(1518.74, 11.50, -234.44) },
+        { name = "Tropical Grove (shore)",  pos = Vector3.new(-2098.94, 8.86, 3717.26) },
+        { name = "Fisherman Island (top)",  pos = Vector3.new(42.48, 50.10, 3070.40) },
     }
     local SPOT_DWELL = 1
     local _at = { enabled = false, run = 0, busy = false, pending = false, opened = 0 }
